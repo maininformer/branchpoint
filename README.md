@@ -1,0 +1,213 @@
+# Branchpoint
+
+A local web app that wraps your installed Claude Code CLI.
+Conversations render as a tree of branches, and highlighting any span of an assistant message forks the session at that message into a new branch anchored to the span.
+
+The problem it solves: a single Claude response often raises three separate technical threads at once, and a linear transcript gives you no way to pull them apart.
+Branchpoint gives each thread its own branch with its own clean context, which helps you keep track and keeps each branch's context window on one topic.
+
+The spec is [`docs/PRD.md`](docs/PRD.md).
+
+---
+
+## Prerequisites
+
+- **Node 20.19+** (built and verified on 22.22.0).
+- **Claude Code installed and logged in.**
+  Check with `claude --version` and `claude /status`.
+  Verified against CLI **2.1.220**.
+  Branchpoint rides your existing CLI auth and never touches an Anthropic API key.
+
+## Install
+
+```bash
+npm install
+```
+
+## Run
+
+```bash
+npm run dev
+```
+
+That one command starts both processes: the API on `http://localhost:8787` and the UI on `http://localhost:5273`.
+Open **http://localhost:5273**.
+
+Two environment variables, both optional:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `BRANCHPOINT_PORT` | `8787` | API port. The Vite dev server proxies `/api` to it. |
+| `BRANCHPOINT_DATA` | `./data/branchpoint.json` | Where the branch tree metadata lives. |
+
+## 60-second walkthrough: making a fork
+
+1. **Create a project.**
+   On first run you are asked for a name and a working directory, for example `~/code/my-repo`.
+   This directory is pinned and used for every call.
+   It matters: Claude Code stores its sessions per directory, and a project pointed at the wrong one would silently open the wrong history.
+
+2. **Start a conversation.**
+   Click **+ New conversation**, type a question, press Enter.
+   The reply streams in.
+   Your CLAUDE.md, skills, MCP servers and permission settings all apply, because this is your own Claude Code doing the work.
+
+3. **Ask a question about one topic.**
+   Something that produces two threads at once works best, for example:
+   *"In one short paragraph each, explain what backpressure means in stream processing and what a bloom filter is."*
+
+4. **Highlight a span of the answer.**
+   Select the sentence about bloom filters.
+   A floating **Ask about this ⑂** button appears above the selection.
+
+5. **Click it and ask your follow-up.**
+   For example: *"Why can it never produce a false negative?"*
+   Press **Branch** (or Cmd+Enter).
+
+6. **You are now in a new branch.**
+   It appears nested under its parent in the sidebar, labelled `from: <parent title>`.
+   It contains the conversation up to the message you forked from, then your quoted question, then an answer scoped to that span alone.
+   The parent branch is untouched and now shows a **⑂** marker on the message you forked from, linking to the child.
+
+---
+
+## How it works
+
+```
+React + Vite (:5273)  ->  Express API (:8787)
+                              |
+                              v
+              @anthropic-ai/claude-agent-sdk 0.3.220
+                              |
+                              v
+                 your local Claude Code CLI + auth
+                              |
+                              v
+        ~/.claude/projects/<encoded-cwd>/*.jsonl   (read-only)
+```
+
+Branchpoint stores almost nothing.
+A branch is a Claude Code session id plus a title and a fork point.
+The messages themselves are read from Claude Code's own session files every time, so there is exactly one source of truth for what was said and it is not ours.
+
+### Forking
+
+Forking is one SDK call:
+
+```ts
+query({ prompt, options: { cwd, sessionId, resume: parentSessionId, resumeSessionAt: messageUuid, forkSession: true } })
+```
+
+Branchpoint generates the new session id itself and passes it in, so a branch has a stable identity from the moment it is created rather than only after the model answers.
+
+### Pass-through
+
+The only options ever set are the ones identifying which session to talk to: `cwd`, `sessionId`, `resume`, `resumeSessionAt`, `forkSession`, and `includePartialMessages` for streaming.
+No system prompt, no model override, no tool configuration, no API key.
+Slash commands you type go through verbatim as prompt text.
+
+### Failures are shown, not swallowed
+
+- **Working directory mismatch** is the number one silent failure mode, so it is checked twice: once against the `cwd` Claude Code reports at session start, and once against the `cwd` recorded in the transcript itself. Either mismatch raises a banner.
+- **A resume that quietly starts a new session** (the symptom of a wrong cwd) raises its own banner naming both session ids.
+- **Unreadable or unfamiliar lines** in a session file are counted and reported rather than hidden, because that is how you find out the format drifted.
+- **Permission denials** surface as a notice. Branchpoint is a non-interactive host, so it inherits your permission settings and cannot prompt; a tool that would need approval is auto-denied by the CLI and says so.
+
+---
+
+## Decisions
+
+The PRD left several choices open. These are the calls made, and why.
+
+**Express, not Fastify.**
+The API is seven endpoints, two of which are server-sent-event streams.
+Express's plain `res.write` is the shortest path to SSE with no plugin and no framework opinion in the way.
+
+**A JSON file, not SQLite.**
+The stored data is tree metadata only: a few dozen rows of ids, titles and fork points, with no queries beyond "list" and "find by id".
+A JSON file with atomic writes and a serialised write queue has zero native dependencies and can be read with `cat` when something looks wrong.
+It sits behind a `Store` interface in `server/src/store.ts`, so moving to SQLite means implementing that interface and changing nothing else.
+
+**The SDK's fork path, not the CLI fallback.**
+The PRD sanctions shelling out to `claude --resume ... --resume-session-at ... --fork-session` if the SDK's fork is broken in the installed version.
+It is not: `resume`, `resumeSessionAt`, `forkSession` and a caller-supplied `sessionId` were all verified working against **0.3.220** before any code was written, including that the fork copies history up to the fork point, preserves message UUIDs, and leaves the parent file untouched.
+Branchpoint ships the SDK path.
+The SDK version is pinned exactly in `server/package.json` for this reason; if a future version regresses, the CLI fallback belongs in `server/src/claude.ts` and nothing else changes.
+
+**Branch id equals session id.**
+The data model keeps both fields as the PRD specifies, but they hold the same UUID.
+Since Branchpoint supplies the session id to the SDK, there is never a window where a branch exists without a session, and no id mapping to get wrong.
+
+**A floating button, not a right-click menu.**
+This is the PRD's own deviation from the original sketch and it is kept: a context menu would fight the browser's own.
+
+**Real paths are resolved once, at project creation.**
+The CLI records the resolved path, so a project created as `/tmp/x` is stored as `/private/tmp/x` on macOS and its transcripts live under `-private-tmp-x`.
+Storing the unresolved path would have made every lookup miss.
+
+**Locating a transcript tolerates the encoding changing.**
+The `<encoded-cwd>` directory name is a first guess; if the file is not there, every project directory is scanned for the session id.
+The encoding is undocumented and could change.
+
+## Deviations from the spec
+
+**Tool-call rendering is collapsed, and tool results are collapsed separately.**
+The PRD asks for `ran 3 tool calls ▸`.
+Claude Code records the call and its result as two separate transcript entries, and the result arrives dressed as a user turn, so rendering it as a message bubble would put the model's own tool output in the user's voice.
+Both are collapsed chips instead, expandable in place.
+
+**The quote-anchor prompt renders as what you meant, not as what was sent.**
+The first message of a forked branch is machine-written and contains two lines of boilerplate.
+It renders as the quoted span plus your question, with a **show sent prompt** toggle for the literal text.
+The text sent to the model is exactly the PRD's template, unchanged.
+
+**The glossary panel is built.**
+The PRD lists it as a stretch goal.
+It asks the branch to define its own jargon, in a throwaway fork so the question never enters the branch's history.
+
+## Known limits
+
+- Forking copies history up to the fork point, so context cost grows with fork depth.
+  Fine for v1, per the PRD, but a deep chain of forks is not free.
+- One turn at a time per branch; sending again while a response is streaming cancels the first.
+- No merging, no comment nodes, no canvas, no auth, no deployment.
+  Those are the v2 parking lot below.
+
+## v2 parking lot
+
+Documented, deliberately not built.
+
+- **Connecting two branches into a new node** whose context is both paths with the shared ancestor prefix deduplicated.
+  The hard parts are ordering and token budget, and it is the reason the data model stores a fork point rather than a flattened path.
+- **Comment nodes** on connected paths, where the model responds to the combined path.
+- **Canvas view** with draggable nodes, replacing the indented tree.
+
+---
+
+## Development
+
+```bash
+npm run dev        # both processes
+npm test           # server unit tests (transcript parser, prompts, titles)
+npm run typecheck  # both workspaces
+npm run build      # production build of both
+```
+
+### Layout
+
+```
+server/src/
+  index.ts       Express app and all routes
+  claude.ts      the only module that calls the SDK
+  transcript.ts  the only module that parses .jsonl
+  store.ts       Store interface + JSON implementation
+  prompt.ts      fork prompt template and title heuristics
+web/src/
+  App.tsx        state and streaming orchestration
+  components/    sidebar, conversation, message, composer, glossary, setup
+  markdown.ts    markdown + syntax highlighting, raw HTML escaped
+```
+
+`~/.claude/projects/*/*.jsonl` is treated as read-only and as an internal format.
+All parsing lives in `server/src/transcript.ts` and nowhere else, so format drift is a one-file fix.
+Its tests deliberately feed it malformed JSON, unknown event types, unknown content blocks, duplicate UUIDs and subagent traffic.

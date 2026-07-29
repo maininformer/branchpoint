@@ -1,0 +1,946 @@
+/*
+ * Branchpoint is a focus tool, so the visual design is deliberately quiet:
+ * paper-toned surfaces, one accent, no chrome that competes with the text.
+ */
+
+:root {
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --rail: #f2f0ea;
+  --rail-hover: #e9e6de;
+  --text: #1e1d1b;
+  --muted: #6d6860;
+  --faint: #979187;
+  --border: #e4e0d7;
+  --border-strong: #d3cec3;
+  --accent: #40636f;
+  --accent-soft: #e6eef0;
+  --accent-text: #ffffff;
+  --warn-bg: #fdf4e3;
+  --warn-border: #e8cf9c;
+  --warn-text: #6b4f14;
+  --error-bg: #fdeeeb;
+  --error-border: #eec4bb;
+  --error-text: #7c3020;
+  --code-bg: #f5f3ee;
+
+  --hl-keyword: #8a4b6d;
+  --hl-string: #4a6a3f;
+  --hl-number: #8a5a2b;
+  --hl-comment: #979187;
+  --hl-title: #35606f;
+
+  --radius: 10px;
+  --shadow: 0 1px 2px rgba(30, 29, 27, 0.05), 0 8px 24px rgba(30, 29, 27, 0.06);
+  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, 'SF Mono', Menlo, Consolas, monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #17181a;
+    --surface: #1d1f21;
+    --rail: #141517;
+    --rail-hover: #232629;
+    --text: #e7e4de;
+    --muted: #9a958c;
+    --faint: #6f6a63;
+    --border: #2a2d30;
+    --border-strong: #3a3e42;
+    --accent: #7fa8b4;
+    --accent-soft: #1e2c31;
+    --accent-text: #10181b;
+    --warn-bg: #2a2415;
+    --warn-border: #4f4322;
+    --warn-text: #e2c98c;
+    --error-bg: #2c1a17;
+    --error-border: #55302a;
+    --error-text: #f0b3a6;
+    --code-bg: #16181a;
+
+    --hl-keyword: #c58fae;
+    --hl-string: #9dbe8c;
+    --hl-number: #d3a373;
+    --hl-comment: #6f6a63;
+    --hl-title: #8fc0cf;
+
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family: var(--font);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 15px;
+  line-height: 1.6;
+  -webkit-font-smoothing: antialiased;
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+
+.app {
+  display: grid;
+  grid-template-columns: 300px 1fr;
+  height: 100%;
+}
+
+/* ---------------------------------------------------------------- rail */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--rail);
+  border-right: 1px solid var(--border);
+}
+
+.sidebar-head {
+  padding: 18px 16px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.wordmark {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  margin-bottom: 14px;
+}
+
+.wordmark span {
+  color: var(--accent);
+}
+
+.project-select {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  padding: 7px 9px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.cwd {
+  margin-top: 7px;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  /* Clip a long path at the *start*, since the tail is the identifying part.
+     `plaintext` keeps the characters in their logical order while `rtl` moves
+     the overflow to the left; without it the leading slash gets reordered. */
+  direction: rtl;
+  unicode-bidi: plaintext;
+}
+
+.cwd-missing {
+  color: var(--error-text);
+}
+
+.branch-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 8px 0;
+}
+
+.branch-item {
+  position: relative;
+  display: flex;
+  gap: 6px;
+  padding: 9px 14px 9px 12px;
+  border-left: 2px solid transparent;
+}
+
+.branch-item:hover {
+  background: var(--rail-hover);
+}
+
+.branch-item.active {
+  background: var(--surface);
+  border-left-color: var(--accent);
+}
+
+.branch-elbow {
+  position: absolute;
+  top: 9px;
+  width: 7px;
+  height: 8px;
+  border-left: 1px solid var(--border-strong);
+  border-bottom: 1px solid var(--border-strong);
+  border-bottom-left-radius: 3px;
+}
+
+.branch-body {
+  min-width: 0;
+  flex: 1;
+}
+
+.branch-title {
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1.35;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.branch-title-input {
+  width: 100%;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  padding: 2px 4px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+}
+
+.branch-from,
+.branch-meta,
+.branch-preview {
+  font-size: 11px;
+  color: var(--faint);
+  line-height: 1.45;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.branch-from {
+  margin-top: 2px;
+  color: var(--accent);
+  opacity: 0.85;
+}
+
+.branch-meta {
+  margin-top: 2px;
+}
+
+.branch-preview {
+  margin-top: 3px;
+  color: var(--muted);
+  opacity: 0.75;
+}
+
+.new-branch {
+  margin: 10px 12px 14px;
+  padding: 9px;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+}
+
+.new-branch:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+/* ---------------------------------------------------------------- main */
+
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.pane-row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* The composer lives in this column so it narrows with the conversation when
+   the glossary opens, instead of sliding out from under the reading axis. */
+.conv-column {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.conversation {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+}
+
+.empty-pane {
+  align-items: center;
+  justify-content: center;
+  color: var(--faint);
+}
+
+.conv-head {
+  padding: 18px 32px 12px;
+  border-bottom: 1px solid var(--border);
+}
+
+.conv-head-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.conv-head h1 {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.anchor-quote {
+  margin: 8px 0 0;
+  padding: 6px 0 6px 12px;
+  border-left: 2px solid var(--accent);
+  font-size: 13px;
+  color: var(--muted);
+  max-height: 4.6em;
+  overflow: hidden;
+}
+
+.messages {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 24px 32px 40px;
+  scroll-behavior: smooth;
+}
+
+.empty {
+  color: var(--faint);
+  font-size: 13px;
+  max-width: 46ch;
+}
+
+/* ------------------------------------------------------------ messages */
+
+.msg {
+  max-width: 760px;
+  margin: 0 auto 26px;
+}
+
+.msg-role {
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 6px;
+}
+
+.msg-user .msg-body {
+  background: var(--accent-soft);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+}
+
+.user-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.msg-user.pending {
+  opacity: 0.6;
+}
+
+.msg-user .anchor-quote {
+  margin: 0 0 10px;
+  padding-left: 10px;
+  font-size: 13.5px;
+  max-height: none;
+}
+
+.anchor-toggle {
+  margin-top: 8px;
+}
+
+.streaming-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.stream-label {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.caret {
+  display: inline-block;
+  width: 7px;
+  height: 1.05em;
+  margin-left: 2px;
+  vertical-align: text-bottom;
+  background: var(--accent);
+  animation: blink 1.1s steps(2, start) infinite;
+}
+
+@keyframes blink {
+  to {
+    visibility: hidden;
+  }
+}
+
+.msg-trace {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.msg-trace-only {
+  margin-bottom: 14px;
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.chip-button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.chip-error {
+  color: var(--error-text);
+  border-color: var(--error-border);
+}
+
+.tool-list {
+  margin: 8px 0 0;
+  padding: 0 0 0 2px;
+  list-style: none;
+  font-size: 12px;
+}
+
+.tool-list li {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.tool-name {
+  color: var(--accent);
+  font-weight: 600;
+  flex: 0 0 auto;
+}
+
+.tool-input,
+.tool-output {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  overflow-x: auto;
+  min-width: 0;
+}
+
+.tool-output {
+  margin-top: 8px;
+  padding: 10px 12px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+
+/* -------------------------------------------------------- fork markers */
+
+.fork-marker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.fork-glyph {
+  color: var(--accent);
+  font-size: 13px;
+}
+
+.fork-chip {
+  max-width: 280px;
+  padding: 2px 9px;
+  font-size: 11.5px;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid transparent;
+  border-radius: 999px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fork-chip:hover {
+  border-color: var(--accent);
+}
+
+.fork-fab {
+  position: fixed;
+  z-index: 40;
+  transform: translate(-50%, -100%);
+  padding: 6px 12px;
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--accent-text);
+  background: var(--accent);
+  border: none;
+  border-radius: 999px;
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+}
+
+.fork-fab:hover {
+  filter: brightness(1.08);
+}
+
+/* ------------------------------------------------------- fork composer */
+
+.fork-composer-backdrop,
+.setup-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(20, 19, 17, 0.32);
+  backdrop-filter: blur(2px);
+}
+
+.fork-composer,
+.setup {
+  width: min(560px, calc(100vw - 48px));
+  padding: 20px 22px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+}
+
+.fork-composer-head,
+.setup h2 {
+  margin: 0 0 10px;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.fork-composer textarea,
+.composer textarea,
+.setup input {
+  width: 100%;
+  font: inherit;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 10px 12px;
+  resize: none;
+}
+
+.fork-composer textarea {
+  min-height: 92px;
+  margin-top: 12px;
+}
+
+.fork-composer textarea:focus,
+.composer textarea:focus,
+.setup input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.fork-composer-actions,
+.setup-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.hint {
+  margin-right: auto;
+  font-size: 11.5px;
+  color: var(--faint);
+}
+
+.primary {
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--accent-text);
+  background: var(--accent);
+  border: none;
+  border-radius: 8px;
+}
+
+.primary:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+.ghost {
+  padding: 8px 14px;
+  font-size: 13px;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+
+.ghost:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.tiny {
+  padding: 4px 10px;
+  font-size: 11.5px;
+}
+
+/* --------------------------------------------------------------- setup */
+
+.setup label {
+  display: block;
+  margin-top: 14px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.setup input {
+  margin-top: 5px;
+}
+
+.setup-lede {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ------------------------------------------------------------ composer */
+
+.footer-row {
+  padding: 14px 32px 20px;
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+/* Same 760px column as the messages, so the input sits on the reading axis. */
+.composer {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+  max-width: 760px;
+  margin: 0 auto;
+}
+
+.composer textarea {
+  max-height: 240px;
+  overflow-y: auto;
+}
+
+.send {
+  flex: 0 0 auto;
+  height: 40px;
+}
+
+/* ------------------------------------------------------------ glossary */
+
+.glossary {
+  width: 300px;
+  flex: 0 0 300px;
+  padding: 18px;
+  overflow-y: auto;
+  background: var(--rail);
+  border-left: 1px solid var(--border);
+}
+
+.glossary-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--faint);
+  margin-bottom: 12px;
+}
+
+.glossary-empty p {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.glossary-list {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+}
+
+.glossary-list div {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.glossary-list dt {
+  font-weight: 600;
+}
+
+.glossary-list dd {
+  margin: 2px 0 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* ------------------------------------------------------------- banners */
+
+.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  max-width: 760px;
+  margin: 0 auto 16px;
+  padding: 10px 14px;
+  font-size: 12.5px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+}
+
+.conv-head + .banner {
+  margin-top: 16px;
+}
+
+.banner strong {
+  font-weight: 600;
+}
+
+.banner-warn {
+  color: var(--warn-text);
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+}
+
+.banner-error {
+  color: var(--error-text);
+  background: var(--error-bg);
+  border-color: var(--error-border);
+}
+
+.banner-note {
+  color: var(--muted);
+  background: var(--code-bg);
+}
+
+/* ------------------------------------------------------------ markdown */
+
+.markdown > *:first-child {
+  margin-top: 0;
+}
+
+.markdown > *:last-child {
+  margin-bottom: 0;
+}
+
+.markdown h1,
+.markdown h2,
+.markdown h3,
+.markdown h4 {
+  margin: 22px 0 8px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.markdown h1 {
+  font-size: 1.3em;
+}
+.markdown h2 {
+  font-size: 1.15em;
+}
+.markdown h3 {
+  font-size: 1.02em;
+}
+
+.markdown p,
+.markdown ul,
+.markdown ol {
+  margin: 0 0 12px;
+}
+
+.markdown ul,
+.markdown ol {
+  padding-left: 22px;
+}
+
+.markdown li {
+  margin: 3px 0;
+}
+
+.markdown blockquote {
+  margin: 12px 0;
+  padding-left: 14px;
+  border-left: 2px solid var(--border-strong);
+  color: var(--muted);
+}
+
+.markdown a {
+  color: var(--accent);
+  text-underline-offset: 2px;
+}
+
+.markdown code {
+  font-family: var(--mono);
+  font-size: 0.87em;
+  padding: 1.5px 5px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+}
+
+.markdown pre {
+  margin: 12px 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  line-height: 1.55;
+}
+
+.markdown pre code {
+  padding: 0;
+  background: none;
+  border: none;
+  font-size: 12.5px;
+}
+
+.markdown table {
+  width: 100%;
+  margin: 12px 0;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.markdown th,
+.markdown td {
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  text-align: left;
+}
+
+.markdown hr {
+  margin: 20px 0;
+  border: none;
+  border-top: 1px solid var(--border);
+}
+
+/* Syntax colours, kept in the same palette as everything else. */
+.hljs-keyword,
+.hljs-built_in,
+.hljs-literal,
+.hljs-type {
+  color: var(--hl-keyword);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition {
+  color: var(--hl-string);
+}
+.hljs-number,
+.hljs-attr,
+.hljs-symbol {
+  color: var(--hl-number);
+}
+.hljs-comment,
+.hljs-quote,
+.hljs-meta {
+  color: var(--hl-comment);
+  font-style: italic;
+}
+.hljs-title,
+.hljs-name,
+.hljs-section,
+.hljs-selector-tag {
+  color: var(--hl-title);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
+/* Text selection inside an assistant message is the fork gesture, so make it
+   read as an affordance rather than as an accident. */
+.markdown ::selection {
+  background: var(--accent-soft);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}

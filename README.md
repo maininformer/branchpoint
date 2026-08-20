@@ -71,6 +71,50 @@ Two environment variables, both optional:
 
 ---
 
+## TUI (experimental)
+
+A vim-like terminal front-end for the same conversations.
+
+```bash
+npm run tui
+```
+
+It is a plain HTTP client of the API, so it shows the same projects, branches and transcripts as the browser, backed by the same `data/branchpoint.json`.
+Either one can be open, or both at once.
+If the API is not already running the TUI starts it and stops it again on exit; `BRANCHPOINT_PORT` works the same as it does for the web app.
+
+The left pane is the branch tree, the right pane is the transcript of the selected branch, and the bottom line is the mode and status bar.
+Forking works the way it does in the browser, except the span is selected with the keyboard: `v` starts a word-wise selection inside an assistant message, and the exact text you cover becomes the quote anchor of the new branch.
+
+| Mode | Key | What it does |
+|---|---|---|
+| Normal | `Tab` | Move focus between the branch tree and the transcript |
+| Normal | `j` / `k` | Next / previous branch or message |
+| Normal | `g` / `G` | First / last branch or message |
+| Normal | `Ctrl+d` / `Ctrl+u` | Half a screen of messages down / up |
+| Normal | `Enter` | Open the selected branch (tree focus) |
+| Normal | `i` | Write a message to the open branch |
+| Normal | `v` | Select a span of the message under the cursor |
+| Normal | `r` | Reload branches and transcript |
+| Normal | `1` - `9` | Switch project |
+| Normal | `Esc` | Stop the turn that is streaming |
+| Normal | `q` | Quit |
+| Insert | `Enter` | Send |
+| Insert | `Esc` | Cancel |
+| Visual | `h` / `l`, `b` / `w` | Previous / next word |
+| Visual | `j` / `k` | Down / up one rendered line |
+| Visual | `0` / `$` | Start / end of the message |
+| Visual | `v` or `Space` | Pin the anchor, then motions extend the selection |
+| Visual | `Enter` or `f` | Fork on the selection |
+| Visual | `Esc` | Back to normal |
+| Fork | `Enter` | Branch, with the question you typed |
+| Fork | `Esc` | Back to the selection |
+
+Read-only browsing, sending and forking all work.
+Creating projects and branches, renaming and the glossary are browser-only for now.
+
+---
+
 ## How it works
 
 ```
@@ -187,10 +231,11 @@ Documented, deliberately not built.
 ## Development
 
 ```bash
-npm run dev        # both processes
-npm test           # server unit tests (transcript parser, prompts, titles)
-npm run typecheck  # both workspaces
-npm run build      # production build of both
+npm run dev        # server and web
+npm run tui        # terminal front-end, which needs the terminal to itself
+npm test           # server and tui unit tests
+npm run typecheck  # all three workspaces
+npm run build      # production build of server and web
 ```
 
 ### Layout
@@ -206,6 +251,11 @@ web/src/
   App.tsx        state and streaming orchestration
   components/    sidebar, conversation, message, composer, glossary, setup
   markdown.ts    markdown + syntax highlighting, raw HTML escaped
+tui/src/
+  App.tsx        modes, key routing and streaming orchestration
+  words.ts       word segmentation and wrapping that keeps source offsets
+  layout.ts      transcript to drawable lines, scrolling window
+  server.ts      starts the API if it is not already up, and stops it again
 ```
 
 `~/.claude/projects/*/*.jsonl` is treated as read-only and as an internal format.

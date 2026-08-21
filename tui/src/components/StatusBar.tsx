@@ -16,6 +16,8 @@ export function StatusBar(props: {
   hint: string;
   project: string;
   branch: string;
+  /** Short session id of the open conversation: what you retype to resume it. */
+  session: string | null;
   position: string;
   status: Status | null;
   width: number;
@@ -25,10 +27,19 @@ export function StatusBar(props: {
     props.status ? props.status.text : props.hint,
     Math.max(10, Math.floor(props.width / 2)),
   );
-  const left = truncate(
-    `${props.project} · ${props.branch} · ${props.position}`,
-    Math.max(1, props.width - badge.length - right.length - 3),
-  );
+
+  // The session id is the one thing on this bar that appears nowhere else, so
+  // when the terminal is narrow the conversation title gives up its columns
+  // first: the title is already in the sidebar and above the transcript.
+  const budget = Math.max(1, props.width - badge.length - right.length - 3);
+  const fixed = [props.project, props.session, props.position].filter(present);
+  const room = budget - fixed.join(' · ').length - 3;
+  const left =
+    room >= 8
+      ? [props.project, truncate(props.branch, room), props.session, props.position]
+          .filter(present)
+          .join(' · ')
+      : truncate(fixed.join(' · '), budget);
 
   return (
     <Box width={props.width}>
@@ -46,4 +57,8 @@ export function StatusBar(props: {
       </Text>
     </Box>
   );
+}
+
+function present(part: string | null): part is string {
+  return part !== null && part !== '';
 }

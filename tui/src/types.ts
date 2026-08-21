@@ -20,6 +20,8 @@ export interface BranchSummary {
   forkPoint: ForkPoint | null;
   title: string;
   createdAt: string;
+  /** Created on launch and discardable until it is spoken to. */
+  ephemeral?: boolean;
   parentTitle: string | null;
   messageCount: number;
   lastActivity: string;

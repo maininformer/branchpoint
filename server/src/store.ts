@@ -19,7 +19,12 @@ export interface Store {
   listBranches(projectId: string): Promise<Branch[]>;
   getBranch(id: string): Promise<Branch | null>;
   addBranch(b: Branch): Promise<Branch>;
-  updateBranch(id: string, patch: Partial<Pick<Branch, 'title'>>): Promise<Branch | null>;
+  updateBranch(
+    id: string,
+    patch: Partial<Pick<Branch, 'title' | 'ephemeral'>>,
+  ): Promise<Branch | null>;
+  /** Remove a branch. Returns false when there was nothing to remove. */
+  deleteBranch(id: string): Promise<boolean>;
   /** Branches whose fork point sits on the given message of the given session. */
   childrenOfMessage(parentSessionId: string, messageUuid: string): Promise<Branch[]>;
 }
@@ -98,14 +103,29 @@ export class JsonStore implements Store {
     });
   }
 
-  async updateBranch(id: string, patch: Partial<Pick<Branch, 'title'>>): Promise<Branch | null> {
+  async updateBranch(
+    id: string,
+    patch: Partial<Pick<Branch, 'title' | 'ephemeral'>>,
+  ): Promise<Branch | null> {
     return this.mutate((db) => {
       const branch = db.branches.find((b) => b.id === id);
       if (!branch) return null;
       if (typeof patch.title === 'string' && patch.title.trim()) {
         branch.title = patch.title.trim();
       }
+      if (typeof patch.ephemeral === 'boolean') {
+        branch.ephemeral = patch.ephemeral;
+      }
       return branch;
+    });
+  }
+
+  async deleteBranch(id: string): Promise<boolean> {
+    return this.mutate((db) => {
+      const index = db.branches.findIndex((b) => b.id === id);
+      if (index === -1) return false;
+      db.branches.splice(index, 1);
+      return true;
     });
   }
 

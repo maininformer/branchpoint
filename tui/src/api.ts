@@ -41,11 +41,14 @@ export const api = {
       `/api/projects/${projectId}/branches`,
     ),
 
-  createBranch: (projectId: string) =>
+  createBranch: (projectId: string, opts: { ephemeral?: boolean } = {}) =>
     json<{ branch: BranchSummary }>(`/api/projects/${projectId}/branches`, {
       method: 'POST',
-      body: JSON.stringify({}),
+      body: JSON.stringify(opts),
     }),
+
+  deleteBranch: (branchId: string) =>
+    json<{ deleted: string }>(`/api/branches/${branchId}`, { method: 'DELETE' }),
 
   renameBranch: (branchId: string, title: string) =>
     json<{ branch: BranchSummary }>(`/api/branches/${branchId}`, {

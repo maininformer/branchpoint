@@ -40,6 +40,17 @@ export interface Branch {
   forkPoint: ForkPoint | null;
   title: string;
   createdAt: string;
+  /**
+   * Created speculatively by a front-end that opens a fresh conversation on
+   * launch, and discardable until it is spoken to.
+   *
+   * Claude Code writes no session file until the first turn, so an abandoned
+   * `claude` leaves nothing behind. Branchpoint has to mint the id up front,
+   * so it marks the row instead and sweeps it later. Only ephemeral rows are
+   * ever swept, which is what keeps a sweep from touching a conversation
+   * someone opened in the browser and has not typed into yet.
+   */
+  ephemeral?: boolean;
 }
 
 /** Data shape persisted by the store. */

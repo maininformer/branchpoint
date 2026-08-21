@@ -1,6 +1,8 @@
 import { Box, Text, useApp, useInput } from 'ink';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from './api.js';
+import type { Launch } from './cli.js';
+import { SessionPicker } from './components/SessionPicker.js';
 import { StatusBar } from './components/StatusBar.js';
 import type { ModeBadge, Status } from './components/StatusBar.js';
 import { Sidebar } from './components/Sidebar.js';
@@ -19,6 +21,7 @@ import {
 import type { Stream } from './layout.js';
 import { composeRows, insertRows } from './prompt.js';
 import { currentDirectory, projectForDirectory } from './project.js';
+import { matchSession, resumable, shortId } from './sessions.js';
 import { flatten } from './tree.js';
 import type { BranchSummary, MessagesResponse, Project, RunEvent } from './types.js';
 import { useTerminalSize } from './useTerminalSize.js';
@@ -49,7 +52,7 @@ const BADGES: Record<Mode, ModeBadge> = {
 };
 
 const HINTS: Record<Mode, string> = {
-  normal: 'i write · v select · n new · tab focus · r reload · q quit',
+  normal: 'i write · v select · n new · s resume · tab focus · r reload · q quit',
   insert: 'enter send · esc cancel',
   visual: 'h/l word · j/k line · v anchor · enter fork · esc cancel',
   compose: 'enter fork · esc back',
@@ -57,7 +60,8 @@ const HINTS: Record<Mode, string> = {
 
 const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'];
 
-export function App() {
+/** `list` never reaches here: it prints and exits before the terminal is taken. */
+export function App({ launch }: { launch: Exclude<Launch, { kind: 'list' }> }) {
   const { exit } = useApp();
   const { columns, rows } = useTerminalSize();
 
@@ -77,10 +81,15 @@ export function App() {
   const [compose, setCompose] = useState<Compose | null>(null);
   const [stream, setStream] = useState<Stream>(IDLE_STREAM);
   const [tick, setTick] = useState(0);
+  /** Non-null while the resume list is up, holding its cursor. */
+  const [picker, setPicker] = useState<{ cursor: number } | null>(null);
 
   const pending = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
-  const seeded = useRef(new Set<string>());
+  /** Whether the launch flags have been acted on; they apply to the first project only. */
+  const launched = useRef(false);
+  /** The branch list as of the last render, readable from quit handlers. */
+  const branchesRef = useRef<BranchSummary[]>([]);
 
   const project = useMemo(
     () => projects?.find((p) => p.id === projectId) ?? null,
@@ -132,43 +141,139 @@ export function App() {
     setFocus('transcript');
   }, []);
 
+  /**
+   * Start a conversation and open it.
+   *
+   * It is marked ephemeral, which is what lets an abandoned one be cleaned up
+   * later: Claude Code writes nothing to disk until the first turn, and a
+   * front-end that has to mint the session id up front should not be the
+   * reason the list fills with conversations nobody had.
+   */
   const newBranch = useCallback(async () => {
-    if (!projectId) return;
+    if (!projectId) return null;
     try {
-      const { branch } = await api.createBranch(projectId);
+      const { branch } = await api.createBranch(projectId, { ephemeral: true });
       openBranch(branch);
+      return branch;
     } catch (e) {
       setStatus({ kind: 'error', text: describe(e) });
+      return null;
     }
   }, [projectId, openBranch]);
+
+  /** Conversations abandoned before anything was said. See `newBranch`. */
+  const abandoned = useCallback(
+    (list: readonly BranchSummary[]) =>
+      list.filter(
+        (b) => b.ephemeral && !b.started && !list.some((child) => child.parentBranchId === b.id),
+      ),
+    [],
+  );
+
+  /**
+   * Drop abandoned conversations, and return what survived.
+   *
+   * The server refuses to delete anything with a transcript or a fork hanging
+   * off it, so a refusal here is information, not a failure: the branch is
+   * real and stays.
+   */
+  const sweep = useCallback(
+    async (list: BranchSummary[]) => {
+      const doomed = abandoned(list);
+      if (doomed.length === 0) return list;
+      const removed = new Set<string>();
+      await Promise.all(
+        doomed.map(async (b) => {
+          try {
+            await api.deleteBranch(b.id);
+            removed.add(b.id);
+          } catch {
+            // Kept by the server's own rules. Nothing to report.
+          }
+        }),
+      );
+      if (removed.size === 0) return list;
+      const survivors = list.filter((b) => !removed.has(b.id));
+      setBranches(survivors);
+      return survivors;
+    },
+    [abandoned],
+  );
 
   useEffect(() => {
     bootstrap().catch((e) => setStatus({ kind: 'error', text: describe(e) }));
   }, [bootstrap]);
 
-  useEffect(() => {
-    if (!projectId) return;
-    loadBranches(projectId)
-      .then(async (list) => {
-        // An empty project is one keystroke from useful, so give it the branch
-        // rather than an empty screen and an instruction.
-        if (list.length === 0 && !seeded.current.has(projectId)) {
-          seeded.current.add(projectId);
-          const { branch } = await api.createBranch(projectId);
-          setBranches([branch]);
-          openBranch(branch);
+  /**
+   * Decide what is open when the command starts, from how it was invoked.
+   *
+   * This is the whole point of the session flags: a bare `branchpoint` is a
+   * fresh conversation the way a bare `claude` is, and reopening an old one
+   * is something you ask for by name or pick from a list.
+   */
+  const applyLaunch = useCallback(
+    async (pid: string) => {
+      const list = await sweep(await loadBranches(pid));
+      const sessions = resumable(list);
+
+      if (launch.kind === 'continue') {
+        const latest = sessions[0];
+        if (latest) {
+          openBranch(latest);
           return;
         }
+        setStatus({ kind: 'info', text: 'nothing to continue here, so this is a new one' });
+      }
+
+      if (launch.kind === 'resume') {
+        if (launch.id !== null) {
+          const found = matchSession(list, launch.id);
+          if (found.ok) {
+            openBranch(found.branch);
+            return;
+          }
+          // A named id that misses is worth saying out loud, then the list is
+          // the fastest way to find what was meant.
+          setStatus({ kind: 'error', text: found.reason });
+        }
+        if (sessions.length > 0) {
+          setPicker({ cursor: 0 });
+          return;
+        }
+        setStatus(
+          (current) =>
+            current ?? { kind: 'info', text: 'nothing to resume here, so this is a new one' },
+        );
+      }
+
+      await newBranch();
+    },
+    [launch, loadBranches, sweep, openBranch, newBranch],
+  );
+
+  useEffect(() => {
+    if (!projectId) return;
+
+    // The launch flags describe how the command started, so they are spent on
+    // the first project only. Switching with 1-9 afterwards is a plain move:
+    // show that project's tree and open the branch at the top of it.
+    if (!launched.current) {
+      launched.current = true;
+      applyLaunch(projectId).catch((e) => setStatus({ kind: 'error', text: describe(e) }));
+      return;
+    }
+    loadBranches(projectId)
+      .then((list) => {
         const first = flatten(list)[0]?.branch.id ?? null;
-        setCursorId((current) =>
-          current && list.some((b) => b.id === current) ? current : first,
-        );
-        setBranchId((current) =>
-          current && list.some((b) => b.id === current) ? current : first,
-        );
+        setCursorId(first);
+        setBranchId(first);
       })
       .catch((e) => setStatus({ kind: 'error', text: describe(e) }));
-  }, [projectId, loadBranches, openBranch]);
+  }, [projectId, applyLaunch, loadBranches]);
+
+  useEffect(() => {
+    branchesRef.current = branches;
+  }, [branches]);
 
   useEffect(() => {
     if (!branchId) {
@@ -293,6 +398,7 @@ export function App() {
 
   const messages = view?.messages ?? [];
   const warnings = view?.warnings ?? [];
+  const sessions = useMemo(() => resumable(branches), [branches]);
 
   const height = Math.max(6, rows - 1);
   const sidebarWidth = Math.max(20, Math.min(32, Math.floor(columns * 0.35)));
@@ -383,6 +489,21 @@ export function App() {
     [visualWords.length],
   );
 
+  /**
+   * Leave, taking any conversation nobody spoke in with us.
+   *
+   * The same sweep runs at startup, so a crash or a `kill` is tidied up on the
+   * next run; doing it here as well means the usual exit leaves nothing behind
+   * for the next run to explain.
+   */
+  const quit = useCallback(async () => {
+    abortRef.current?.abort();
+    await Promise.all(
+      abandoned(branchesRef.current).map((b) => api.deleteBranch(b.id).catch(() => undefined)),
+    );
+    exit();
+  }, [abandoned, exit]);
+
   const enterVisual = useCallback(() => {
     const message = messages[cursor];
     if (!message) return;
@@ -417,6 +538,40 @@ export function App() {
 
   useInput((input, key) => {
     const typed = input !== '' && !key.ctrl && !key.meta && !key.return && !key.escape && !key.tab;
+
+    if (picker) {
+      const move = (delta: number) =>
+        setPicker((pv) =>
+          pv ? { cursor: clamp(pv.cursor + delta, 0, sessions.length - 1) } : pv,
+        );
+      if (key.escape) {
+        setPicker(null);
+        // Cancelling a picker that was the whole invocation leaves nothing
+        // open, and an empty screen is not an answer: start a conversation.
+        if (!branchId) void newBranch();
+        return;
+      }
+      if (input === 'q') {
+        void quit();
+        return;
+      }
+      if (key.return) {
+        const chosen = sessions[picker.cursor];
+        setPicker(null);
+        if (chosen) openBranch(chosen);
+        else if (!branchId) void newBranch();
+        return;
+      }
+      if (input === 'j' || key.downArrow) move(1);
+      else if (input === 'k' || key.upArrow) move(-1);
+      else if (input === 'g') setPicker({ cursor: 0 });
+      else if (input === 'G') setPicker({ cursor: Math.max(0, sessions.length - 1) });
+      else if (input === 'n') {
+        setPicker(null);
+        void newBranch();
+      }
+      return;
+    }
 
     if (mode === 'insert') {
       if (key.escape) {
@@ -497,8 +652,7 @@ export function App() {
       return;
     }
     if (input === 'q') {
-      abortRef.current?.abort();
-      exit();
+      void quit();
       return;
     }
     if (key.tab) {
@@ -511,6 +665,16 @@ export function App() {
     }
     if (input === 'n') {
       void newBranch();
+      return;
+    }
+    if (input === 's') {
+      if (sessions.length === 0) {
+        setStatus({ kind: 'info', text: 'no conversation here has been started yet' });
+        return;
+      }
+      const current = sessions.findIndex((b) => b.id === branchId);
+      setPicker({ cursor: Math.max(0, current) });
+      setStatus(null);
       return;
     }
     if (input === 'i') {
@@ -579,6 +743,31 @@ export function App() {
   }
 
   const branch = branches.find((b) => b.id === branchId) ?? null;
+
+  if (picker) {
+    return (
+      <Box flexDirection="column" width={columns} height={height}>
+        <SessionPicker
+          sessions={sessions}
+          cursor={Math.min(picker.cursor, Math.max(0, sessions.length - 1))}
+          width={columns}
+          height={height - 1}
+          cwd={project?.cwd ?? '-'}
+        />
+        <StatusBar
+          mode={{ label: 'RESUME', color: 'yellow' }}
+          hint={`${sessions.length} conversation${sessions.length === 1 ? '' : 's'}`}
+          project={project?.name ?? '-'}
+          branch={branch?.title ?? 'nothing open'}
+          session={null}
+          position={`${sessions.length === 0 ? 0 : picker.cursor + 1}/${sessions.length}`}
+          status={status}
+          width={columns}
+        />
+      </Box>
+    );
+  }
+
   const hint =
     mode === 'normal' && branchId !== null && blocks === 0 ? 'press i to start' : HINTS[mode];
   const empty =
@@ -632,6 +821,7 @@ export function App() {
         hint={hint}
         project={project?.name ?? '-'}
         branch={branch?.title ?? 'no branch'}
+        session={branch ? shortId(branch.sessionId) : null}
         position={blocks > 0 ? `${at + 1}/${blocks}` : '0/0'}
         status={status}
         width={columns}

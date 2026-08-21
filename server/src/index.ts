@@ -91,6 +91,7 @@ app.post('/api/projects/:id/branches', async (req, res) => {
         ? req.body.title.trim()
         : 'New conversation',
     createdAt: new Date().toISOString(),
+    ...(req.body?.ephemeral === true ? { ephemeral: true } : {}),
   };
   await store.addBranch(branch);
   res.status(201).json({ branch: await summarise(branch, project.cwd) });
@@ -104,6 +105,36 @@ app.patch('/api/branches/:id', async (req, res) => {
     return;
   }
   res.json({ branch });
+});
+
+/**
+ * Discard a branch that never became a conversation.
+ *
+ * The guards are the whole point: a branch with a transcript or with children
+ * is somebody's history, and this route refuses rather than deciding for them.
+ * That keeps the "sweep my abandoned sessions" policy on the client while the
+ * rule about what is safe to remove stays here, in one place.
+ */
+app.delete('/api/branches/:id', async (req, res) => {
+  const ctx = await loadBranch(String(req.params.id));
+  if ('error' in ctx) {
+    res.status(ctx.status).json({ error: ctx.error });
+    return;
+  }
+  const { branch, project } = ctx;
+
+  const siblings = await store.listBranches(project.id);
+  if (siblings.some((b) => b.parentBranchId === branch.id)) {
+    res.status(409).json({ error: 'this conversation has branches forked from it' });
+    return;
+  }
+  if (await sessionExists(branch.sessionId, project.cwd)) {
+    res.status(409).json({ error: 'this conversation has a transcript' });
+    return;
+  }
+
+  await store.deleteBranch(branch.id);
+  res.json({ deleted: branch.id });
 });
 
 app.get('/api/branches/:id/messages', async (req, res) => {
@@ -168,10 +199,13 @@ app.post('/api/branches/:id/messages', async (req, res) => {
   });
 
   await pipeSse(res, stream, async () => {
-    // Give an unnamed root branch a title from what the user actually opened with.
-    if (!started && branch.title === 'New conversation') {
-      await store.updateBranch(branch.id, { title: titleFromText(text) });
-    }
+    if (started) return;
+    // The branch is now a real conversation: it can no longer be swept, and an
+    // unnamed root gets its title from what the user actually opened with.
+    await store.updateBranch(branch.id, {
+      ephemeral: false,
+      ...(branch.title === 'New conversation' ? { title: titleFromText(text) } : {}),
+    });
   });
 });
 

@@ -37,6 +37,9 @@ const KNOWN_IGNORED = new Set([
   'custom-title',
   'compact-boundary',
   'diagnostic',
+  // Session-scoped scalar the CLI latches, with no message content. Seen on
+  // any session the bare `claude` command has touched.
+  'atis-latch',
 ]);
 
 /**

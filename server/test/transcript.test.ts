@@ -15,6 +15,7 @@ const LINES = [
   '{"type":"last-prompt","leafUuid":"x","sessionId":"s"}',
   '{"type":"mode","mode":"normal"}',
   '{"type":"attachment","uuid":"a1","attachment":{"type":"hook_success"}}',
+  '{"type":"atis-latch","atis":"","sessionId":"s"}',
 
   // A real user turn.
   '{"type":"user","uuid":"u1","parentUuid":null,"timestamp":"2026-07-29T00:00:00.000Z","cwd":"/repo","message":{"role":"user","content":"what is a bloom filter?"}}',

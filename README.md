@@ -71,6 +71,124 @@ Two environment variables, both optional:
 
 ---
 
+## TUI (experimental)
+
+A vim-like terminal front-end for the same conversations.
+
+```bash
+npm run tui
+```
+
+It is a plain HTTP client of the API, so it shows the same projects, branches and transcripts as the browser, backed by the same `data/branchpoint.json`.
+Either one can be open, or both at once.
+If the API is not already running the TUI starts it and stops it again on exit; `BRANCHPOINT_PORT` and `BRANCHPOINT_DATA` work the same as they do for the web app.
+
+The left pane is the branch tree, the right pane is the transcript of the selected branch, and the bottom line is the mode and status bar.
+Forking works the way it does in the browser, except the span is selected with the keyboard: `v` starts a word-wise selection inside an assistant message, and the exact text you cover becomes the quote anchor of the new branch.
+
+### Install it as a command
+
+```bash
+cd tui && npm link
+```
+
+That puts a `branchpoint` command on your PATH, pointing back at this repo.
+Run it from wherever you are working:
+
+```bash
+cd ~/code/some-project
+branchpoint
+```
+
+The directory you are standing in is the conversation's directory.
+On the first run in a new one, Branchpoint creates a project named after the folder and pins it to the resolved path.
+Every run after that finds the same tree, because it matches on the path the server already resolved rather than on the text you typed.
+`npm run tui` from the repo root does exactly the same thing for this repo.
+
+To undo it, run `npm unlink -g @branchpoint/tui`.
+
+### Sessions
+
+Conversations are managed the way `claude` manages them, because that is the muscle memory the command sits in.
+
+| Command | What it does |
+|---|---|
+| `branchpoint` | Start a new conversation in this directory |
+| `branchpoint -c`, `--continue` | Reopen the most recently active conversation here |
+| `branchpoint -r`, `--resume` | Choose one from a list |
+| `branchpoint -r <id>` | Reopen one by id; a unique prefix is enough |
+| `branchpoint -l`, `--list` | Print the conversations here and exit |
+| `branchpoint -h`, `--help` | Usage |
+| `branchpoint --version` | Version |
+
+A conversation's id is a Claude Code session id, so the same id works everywhere:
+
+```console
+$ branchpoint --list
+Conversations in /Users/you/code/some-project
+
+  5e0ebcc6    2m ago      6 msgs  why does the fork copy history
+  f694ab5b  ⑂ 1h ago      4 msgs  backpressure is flow control
+
+Reopen one with `branchpoint --resume <id>`, or the newest with `branchpoint -c`.
+
+$ branchpoint -r 5e0e          # reopens it here
+$ claude --resume 5e0ebcc6-…   # the same conversation, in the bare CLI
+```
+
+The id of the open conversation sits in the status bar, and `s` brings the resume list up from inside the TUI.
+`--list` shows only conversations that have been spoken to, and marks a forked one with `⑂`.
+`--help`, `--version` and a bad flag answer without starting the API.
+
+**Abandoned conversations do not pile up.**
+Claude Code writes nothing to disk until the first turn, so quitting a fresh `claude` leaves nothing behind.
+Branchpoint has to mint the session id before the first turn, so instead it marks the row and drops it: a conversation nobody spoke in is discarded when you quit, and any left by a crash are swept on the next run.
+The sweep is refused by the server for anything with a transcript or a fork hanging off it, and it never touches a conversation opened in the browser.
+
+An alias is safe:
+
+```bash
+alias bp=branchpoint
+```
+
+Even `alias claude=branchpoint` is safe, if you like living that way.
+The SDK spawns the Claude Code executable by path and without a shell, so an alias defined in your interactive shell is never consulted and Branchpoint cannot end up calling itself.
+
+| Mode | Key | What it does |
+|---|---|---|
+| Normal | `Tab` | Move focus between the branch tree and the transcript |
+| Normal | `j` / `k` | Next / previous branch or message |
+| Normal | `g` / `G` | First / last branch or message |
+| Normal | `Ctrl+d` / `Ctrl+u` | Half a screen of messages down / up |
+| Normal | `Enter` | Open the selected branch (tree focus) |
+| Normal | `i` | Write a message to the open branch |
+| Normal | `n` | Start a new conversation in this project |
+| Normal | `s` | Resume list: every conversation here, most recent first |
+| Normal | `v` | Select a span of the message under the cursor |
+| Normal | `r` | Reload branches and transcript |
+| Normal | `1` - `9` | Switch project |
+| Normal | `Esc` | Stop the turn that is streaming |
+| Normal | `q` | Quit |
+| Insert | `Enter` | Send |
+| Insert | `Esc` | Cancel |
+| Visual | `h` / `l`, `b` / `w` | Previous / next word |
+| Visual | `j` / `k` | Down / up one rendered line |
+| Visual | `0` / `$` | Start / end of the message |
+| Visual | `v` or `Space` | Pin the anchor, then motions extend the selection |
+| Visual | `Enter` or `f` | Fork on the selection |
+| Visual | `Esc` | Back to normal |
+| Fork | `Enter` | Branch, with the question you typed |
+| Fork | `Esc` | Back to the selection |
+| Resume | `j` / `k`, `g` / `G` | Move through the list |
+| Resume | `Enter` | Open the conversation under the cursor |
+| Resume | `n` | Start a new one instead |
+| Resume | `Esc` | Back |
+
+Browsing, sending, forking and starting conversations all work.
+Renaming a branch and the glossary are browser-only for now.
+
+---
+
 ## How it works
 
 ```
@@ -120,7 +238,7 @@ Slash commands you type go through verbatim as prompt text.
 The PRD left several choices open. These are the calls made, and why.
 
 **Express, not Fastify.**
-The API is seven endpoints, two of which are server-sent-event streams.
+The API is eleven endpoints, two of which are server-sent-event streams.
 Express's plain `res.write` is the shortest path to SSE with no plugin and no framework opinion in the way.
 
 **A JSON file, not SQLite.**
@@ -133,6 +251,15 @@ The PRD sanctions shelling out to `claude --resume ... --resume-session-at ... -
 It is not: `resume`, `resumeSessionAt`, `forkSession` and a caller-supplied `sessionId` were all verified working against **0.3.220** before any code was written, including that the fork copies history up to the fork point, preserves message UUIDs, and leaves the parent file untouched.
 Branchpoint ships the SDK path.
 The SDK version is pinned exactly in `server/package.json` for this reason; if a future version regresses, the CLI fallback belongs in `server/src/claude.ts` and nothing else changes.
+
+**Every launch is a fresh conversation, as in `claude` itself.**
+The command is used the way `claude` is used, so it behaves the way `claude` does: a bare run starts something new, and reopening an old conversation is asked for by name (`-r <id>`) or picked from a list (`-r`, `-c`).
+Reopening the last tree by default was the earlier behaviour and it was wrong: the first thing you did was hunt for a clean conversation to type into.
+
+**An abandoned conversation is discarded, not kept.**
+Claude Code writes no session file until the first turn, so an abandoned `claude` leaves no trace.
+Branchpoint has to supply the session id up front, so the row is marked `ephemeral` and swept once it is clear nobody spoke in it: on quit, and again on the next launch for anything a crash left behind.
+The rule for what is safe to remove lives in the server (`DELETE /api/branches/:id` refuses anything with a transcript or a fork hanging off it) while the policy of when to sweep stays in the front-end, which is why the sweep cannot delete a conversation someone has open in the browser.
 
 **Branch id equals session id.**
 The data model keeps both fields as the PRD specifies, but they hold the same UUID.
@@ -187,10 +314,11 @@ Documented, deliberately not built.
 ## Development
 
 ```bash
-npm run dev        # both processes
-npm test           # server unit tests (transcript parser, prompts, titles)
-npm run typecheck  # both workspaces
-npm run build      # production build of both
+npm run dev        # server and web
+npm run tui        # terminal front-end, which needs the terminal to itself
+npm test           # server and tui unit tests
+npm run typecheck  # all three workspaces
+npm run build      # production build of server and web
 ```
 
 ### Layout
@@ -206,6 +334,13 @@ web/src/
   App.tsx        state and streaming orchestration
   components/    sidebar, conversation, message, composer, glossary, setup
   markdown.ts    markdown + syntax highlighting, raw HTML escaped
+tui/src/
+  cli.ts         argv to a launch intent: fresh, continue, resume, list
+  sessions.ts    ordering, short ids and id matching for resume
+  App.tsx        modes, key routing and streaming orchestration
+  words.ts       word segmentation and wrapping that keeps source offsets
+  layout.ts      transcript to drawable lines, scrolling window
+  server.ts      starts the API if it is not already up, and stops it again
 ```
 
 `~/.claude/projects/*/*.jsonl` is treated as read-only and as an internal format.

@@ -18,6 +18,7 @@ import {
 } from './layout.js';
 import type { Stream } from './layout.js';
 import { composeRows, insertRows } from './prompt.js';
+import { currentDirectory, projectForDirectory } from './project.js';
 import { flatten } from './tree.js';
 import type { BranchSummary, MessagesResponse, Project, RunEvent } from './types.js';
 import { useTerminalSize } from './useTerminalSize.js';
@@ -48,7 +49,7 @@ const BADGES: Record<Mode, ModeBadge> = {
 };
 
 const HINTS: Record<Mode, string> = {
-  normal: 'i write · v select · tab focus · r reload · q quit',
+  normal: 'i write · v select · n new · tab focus · r reload · q quit',
   insert: 'enter send · esc cancel',
   visual: 'h/l word · j/k line · v anchor · enter fork · esc cancel',
   compose: 'enter fork · esc back',
@@ -79,6 +80,7 @@ export function App() {
 
   const pending = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const seeded = useRef(new Set<string>());
 
   const project = useMemo(
     () => projects?.find((p) => p.id === projectId) ?? null,
@@ -88,12 +90,24 @@ export function App() {
 
   /* ---------------------------------------------------------------- */
 
-  const loadProjects = useCallback(async () => {
+  /**
+   * Open the project for the directory the command was run in, making it on
+   * the first visit. Running `branchpoint` somewhere new should start a
+   * conversation there, not ask a question about it first.
+   */
+  const bootstrap = useCallback(async () => {
     const { projects: list } = await api.listProjects();
-    setProjects(list);
-    setProjectId((current) =>
-      current && list.some((p) => p.id === current) ? current : (list[0]?.id ?? null),
-    );
+    const cwd = await currentDirectory();
+    try {
+      const resolved = await projectForDirectory(cwd, list);
+      setProjects(resolved.projects);
+      setProjectId(resolved.project.id);
+    } catch (e) {
+      // A directory that cannot become a project is no reason to show nothing.
+      setStatus({ kind: 'error', text: describe(e) });
+      setProjects(list);
+      setProjectId(list[0]?.id ?? null);
+    }
   }, []);
 
   const loadBranches = useCallback(async (id: string) => {
@@ -111,14 +125,40 @@ export function App() {
     setCursor(Math.max(0, data.messages.length - 1));
   }, []);
 
+  const openBranch = useCallback((branch: BranchSummary) => {
+    setBranches((list) => (list.some((b) => b.id === branch.id) ? list : [...list, branch]));
+    setCursorId(branch.id);
+    setBranchId(branch.id);
+    setFocus('transcript');
+  }, []);
+
+  const newBranch = useCallback(async () => {
+    if (!projectId) return;
+    try {
+      const { branch } = await api.createBranch(projectId);
+      openBranch(branch);
+    } catch (e) {
+      setStatus({ kind: 'error', text: describe(e) });
+    }
+  }, [projectId, openBranch]);
+
   useEffect(() => {
-    loadProjects().catch((e) => setStatus({ kind: 'error', text: describe(e) }));
-  }, [loadProjects]);
+    bootstrap().catch((e) => setStatus({ kind: 'error', text: describe(e) }));
+  }, [bootstrap]);
 
   useEffect(() => {
     if (!projectId) return;
     loadBranches(projectId)
-      .then((list) => {
+      .then(async (list) => {
+        // An empty project is one keystroke from useful, so give it the branch
+        // rather than an empty screen and an instruction.
+        if (list.length === 0 && !seeded.current.has(projectId)) {
+          seeded.current.add(projectId);
+          const { branch } = await api.createBranch(projectId);
+          setBranches([branch]);
+          openBranch(branch);
+          return;
+        }
         const first = flatten(list)[0]?.branch.id ?? null;
         setCursorId((current) =>
           current && list.some((b) => b.id === current) ? current : first,
@@ -128,7 +168,7 @@ export function App() {
         );
       })
       .catch((e) => setStatus({ kind: 'error', text: describe(e) }));
-  }, [projectId, loadBranches]);
+  }, [projectId, loadBranches, openBranch]);
 
   useEffect(() => {
     if (!branchId) {
@@ -469,6 +509,10 @@ export function App() {
       reload();
       return;
     }
+    if (input === 'n') {
+      void newBranch();
+      return;
+    }
     if (input === 'i') {
       if (stream.active) {
         setStatus({ kind: 'info', text: 'wait for the current turn to finish' });
@@ -535,6 +579,8 @@ export function App() {
   }
 
   const branch = branches.find((b) => b.id === branchId) ?? null;
+  const hint =
+    mode === 'normal' && branchId !== null && blocks === 0 ? 'press i to start' : HINTS[mode];
   const empty =
     projects === null
       ? 'Loading…'
@@ -583,7 +629,7 @@ export function App() {
 
       <StatusBar
         mode={BADGES[mode]}
-        hint={HINTS[mode]}
+        hint={hint}
         project={project?.name ?? '-'}
         branch={branch?.title ?? 'no branch'}
         position={blocks > 0 ? `${at + 1}/${blocks}` : '0/0'}

@@ -81,10 +81,40 @@ npm run tui
 
 It is a plain HTTP client of the API, so it shows the same projects, branches and transcripts as the browser, backed by the same `data/branchpoint.json`.
 Either one can be open, or both at once.
-If the API is not already running the TUI starts it and stops it again on exit; `BRANCHPOINT_PORT` works the same as it does for the web app.
+If the API is not already running the TUI starts it and stops it again on exit; `BRANCHPOINT_PORT` and `BRANCHPOINT_DATA` work the same as they do for the web app.
 
 The left pane is the branch tree, the right pane is the transcript of the selected branch, and the bottom line is the mode and status bar.
 Forking works the way it does in the browser, except the span is selected with the keyboard: `v` starts a word-wise selection inside an assistant message, and the exact text you cover becomes the quote anchor of the new branch.
+
+### Install it as a command
+
+```bash
+cd tui && npm link
+```
+
+That puts a `branchpoint` command on your PATH, pointing back at this repo.
+Run it from wherever you are working:
+
+```bash
+cd ~/code/some-project
+branchpoint
+```
+
+The directory you are standing in is the conversation's directory.
+On the first run in a new one, Branchpoint creates a project named after the folder, pins it to the resolved path, opens a fresh conversation and waits on `press i to start`.
+On every run after that it reopens the same tree, because it matches on the path the server already resolved rather than on the text you typed.
+`npm run tui` from the repo root does exactly the same thing for this repo.
+
+To undo it, run `npm unlink -g @branchpoint/tui`.
+
+An alias is safe:
+
+```bash
+alias bp=branchpoint
+```
+
+Even `alias claude=branchpoint` is safe, if you like living that way.
+The SDK spawns the Claude Code executable by path and without a shell, so an alias defined in your interactive shell is never consulted and Branchpoint cannot end up calling itself.
 
 | Mode | Key | What it does |
 |---|---|---|
@@ -94,6 +124,7 @@ Forking works the way it does in the browser, except the span is selected with t
 | Normal | `Ctrl+d` / `Ctrl+u` | Half a screen of messages down / up |
 | Normal | `Enter` | Open the selected branch (tree focus) |
 | Normal | `i` | Write a message to the open branch |
+| Normal | `n` | Start a new conversation in this project |
 | Normal | `v` | Select a span of the message under the cursor |
 | Normal | `r` | Reload branches and transcript |
 | Normal | `1` - `9` | Switch project |
@@ -110,8 +141,8 @@ Forking works the way it does in the browser, except the span is selected with t
 | Fork | `Enter` | Branch, with the question you typed |
 | Fork | `Esc` | Back to the selection |
 
-Read-only browsing, sending and forking all work.
-Creating projects and branches, renaming and the glossary are browser-only for now.
+Browsing, sending, forking and starting conversations all work.
+Renaming a branch and the glossary are browser-only for now.
 
 ---
 

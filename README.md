@@ -167,18 +167,15 @@ The SDK spawns the Claude Code executable by path and without a shell, so an ali
 | Normal | `v` | Select a span of the message under the cursor |
 | Normal | `r` | Reload branches and transcript |
 | Normal | `1` - `9` | Switch project |
-| Normal | `Esc` | Stop the turn that is streaming |
+| Normal | `Esc` | Clear the status message |
 | Normal | `q` | Quit |
-| Insert | `Enter` | Send |
-| Insert | `Esc` | Cancel |
+| Any | `Ctrl+c` | Stop the turn that is streaming, or offer to quit when nothing is running |
 | Visual | `h` / `l`, `b` / `w` | Previous / next word |
 | Visual | `j` / `k` | Down / up one rendered line |
 | Visual | `0` / `$` | Start / end of the message |
 | Visual | `v` or `Space` | Pin the anchor, then motions extend the selection |
 | Visual | `Enter` or `f` | Fork on the selection |
 | Visual | `Esc` | Back to normal |
-| Fork | `Enter` | Branch, with the question you typed |
-| Fork | `Esc` | Back to the selection |
 | Resume | `j` / `k`, `g` / `G` | Move through the list |
 | Resume | `Enter` | Open the conversation under the cursor |
 | Resume | `n` | Start a new one instead |
@@ -186,6 +183,46 @@ The SDK spawns the Claude Code executable by path and without a shell, so an ali
 
 Browsing, sending, forking and starting conversations all work.
 Renaming a branch and the glossary are browser-only for now.
+
+### The composer
+
+`i` opens the composer, and forking from a selection opens the same one with the quoted span above it.
+It is a real modal editor rather than a line that only grows at the end: a long message can be navigated, corrected in the middle, and read from the top.
+
+It grows with what is written until it would take half the pane, then scrolls.
+Once it scrolls, the divider carries the caret's row (`14/52`) and a `⋮` marks the edge the text continues past.
+The window is allowed to run past the last line, so writing at the bottom of a long message leaves a few blank rows underneath instead of pinning the caret to the floor of the pane.
+
+Both submodes are shown in the mode badge: `INSERT` and `FORK` are typing, `EDIT` and `FORK EDIT` are the composer's own normal mode, where the caret is a block sitting on a character.
+
+| Submode | Key | What it does |
+|---|---|---|
+| Insert | `Enter` | Send, or fork |
+| Insert | `Ctrl+j`, `Alt+Enter`, `\` then `Enter` | Newline, without sending |
+| Insert | `Esc` | Into the composer's normal mode |
+| Insert | Arrows | One character or one rendered row |
+| Insert | `Alt+←` / `Alt+→`, `Alt+b` / `Alt+f` | One word |
+| Insert | `Ctrl+a` / `Ctrl+e` | Start / end of the row |
+| Insert | `Ctrl+w` | Delete the word behind the caret |
+| Insert | `Ctrl+u` / `Ctrl+k` | Delete to the start / end of the line |
+| Insert | `Ctrl+h`, `Ctrl+d` | Delete behind / under the caret |
+| Edit | `h` / `l`, `j` / `k` | One character, one rendered row |
+| Edit | `w` / `b` / `e` | Word forward, back, end |
+| Edit | `0` / `^` / `$` | Start, first non-blank, end of the row |
+| Edit | `gg` / `G` | Start / end of the draft |
+| Edit | `i` `a` `I` `A` `o` `O` | Back to typing, in the usual places |
+| Edit | `x` `X` `D` `C` `s` `S` | The usual small edits |
+| Edit | `dd` `cc`, `dw` `cw`, `db` `de` `d$` `d0` `dG` | Operator plus motion |
+| Edit | `p` / `P` | Put back what was cut, after or before |
+| Edit | `u`, `Ctrl+r` | Undo, redo |
+| Edit | `Ctrl+e` / `Ctrl+y` | Scroll one row |
+| Edit | `Ctrl+d` / `Ctrl+u` | Scroll half the pane |
+| Edit | `zz` / `zt` / `zb` | Put the caret's row in the middle, at the top, at the bottom |
+| Edit | `Enter` | Send, or fork |
+| Edit | `Esc` | Leave the composer, keeping the draft |
+
+Leaving the composer keeps what was in it, and `i` picks it back up.
+Writing while an answer is streaming is allowed; `Enter` then queues the message and sends it by itself when the turn ends.
 
 ---
 
@@ -272,6 +309,24 @@ This is the PRD's own deviation from the original sketch and it is kept: a conte
 The CLI records the resolved path, so a project created as `/tmp/x` is stored as `/private/tmp/x` on macOS and its transcripts live under `-private-tmp-x`.
 Storing the unresolved path would have made every lookup miss.
 
+**Escape is a mode key and nothing else; Ctrl-C is the only stop.**
+The TUI lets you write while an answer is streaming, which puts Escape in an impossible position: in the composer it has to mean "leave this mode", and outside it used to mean "kill the turn".
+One key that does two irreversible-feeling things depending on invisible state is not a key anyone can trust, so the two were split.
+Escape now only ever steps out of the innermost thing that owns it, and it keeps the draft on the way out.
+Ctrl-C stops the running turn from anywhere, and with nothing to stop it takes the terminal's other contract and offers to quit, but only on the second press, so a habitual Ctrl-C never costs a draft.
+This is why the TUI is rendered with Ink's `exitOnCtrlC` turned off.
+
+**The composer is a modal editor, not an input line.**
+The rest of the TUI is vim-shaped, so the thing you spend the most time in should be too.
+`INSERT` and `EDIT` are two submodes of one buffer, shared by the message composer and the fork composer, with the caret drawn as a bar in one and a block in the other.
+The text model lives in `tui/src/editor.ts` and is pure, so motions, operators, wrapping and the scroll window are all unit-tested without a terminal; the keys that drive it are glue in `App.tsx`.
+It wraps its own text rather than reusing `words.ts`, because the transcript wrapper is free to collapse whitespace into columns and a composer is not: every offset has to be addressable and a run of spaces has to survive being typed.
+
+**A message written during someone else's turn is queued, not refused.**
+Refusing it and keeping the draft was the simpler option, but it makes you press Enter twice and watch for the moment in between.
+The message waits and sends itself when the turn ends, to the branch it was written in rather than whatever is on screen by then.
+Ctrl-C drops the queue along with the turn.
+
 **Locating a transcript tolerates the encoding changing.**
 The `<encoded-cwd>` directory name is a first guess; if the file is not there, every project directory is scanned for the session id.
 The encoding is undocumented and could change.
@@ -296,7 +351,9 @@ It asks the branch to define its own jargon, in a throwaway fork so the question
 
 - Forking copies history up to the fork point, so context cost grows with fork depth.
   Fine for v1, per the PRD, but a deep chain of forks is not free.
-- One turn at a time per branch; sending again while a response is streaming cancels the first.
+- One turn at a time per branch.
+  In the browser, sending again while a response is streaming cancels the first; in the TUI the second message is queued instead.
+  Forking while a turn is streaming is refused in the TUI rather than cancelling it silently.
 - No merging, no comment nodes, no canvas, no auth, no deployment.
   Those are the v2 parking lot below.
 

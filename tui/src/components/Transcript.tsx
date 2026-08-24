@@ -59,7 +59,7 @@ export function Transcript(props: {
           {...(row.color ? { color: row.color } : {})}
           wrap="truncate-end"
         >
-          {row.text}
+          {row.caret === undefined ? row.text : <Caret text={row.text} at={row.caret} />}
         </Text>
       ))}
     </Box>
@@ -100,6 +100,22 @@ function Body(props: { line: TranscriptLine; selection: Selection | null }) {
         {line.text.slice(from, to)}
       </Text>
       <Text {...style}>{line.text.slice(to)}</Text>
+    </>
+  );
+}
+
+/**
+ * The composer's block caret: NORMAL mode sits on a character, so the caret
+ * has to be the character, drawn in reverse video rather than beside it.
+ */
+function Caret(props: { text: string; at: number }) {
+  const head = props.text.slice(0, props.at);
+  const on = props.text.slice(props.at, props.at + 1) || ' ';
+  return (
+    <>
+      <Text>{head}</Text>
+      <Text inverse>{on}</Text>
+      <Text>{props.text.slice(props.at + 1)}</Text>
     </>
   );
 }

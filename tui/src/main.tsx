@@ -46,7 +46,9 @@ const restore = () => {
 if (alternate) process.stdout.write(`${ESC}[?1049h${ESC}[H`);
 process.once('exit', restore);
 
-const instance = render(<App launch={invocation.launch} />, { exitOnCtrlC: true });
+// Ctrl-C is handled in the app: it stops the running turn, and only offers to
+// quit when there is nothing to stop. Ink's own handler would take it first.
+const instance = render(<App launch={invocation.launch} />, { exitOnCtrlC: false });
 try {
   await instance.waitUntilExit();
 } finally {
